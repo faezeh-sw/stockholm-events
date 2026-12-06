@@ -9,11 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       post:
-        description: "What to post (weekly, none)"
-        default: "none"
+        description: "What to post to Telegram (weekly = send next week's plan; none = only collect data)"
+        type: choice
+        options: [weekly, none]
+        default: weekly
       dry_run:
-        description: "Dry run (print only)"
-        default: "false"
+        description: "Dry run (print the messages, send nothing)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -58,6 +61,7 @@ jobs:
           KIND="${{ github.event.inputs.post }}"
           DRY=""
           [ "${{ github.event.inputs.dry_run }}" = "true" ] && DRY="--dry-run"
+          echo "decision: event=${{ github.event_name }} post='$KIND' dry_run='${{ github.event.inputs.dry_run }}' stockholm_weekday=$(TZ=Europe/Stockholm date +%u)"
           if [ "${{ github.event_name }}" = "schedule" ]; then
             if [ "$(TZ=Europe/Stockholm date +%u)" = "1" ]; then
               python -m sthlm.cli post weekly
@@ -67,7 +71,7 @@ jobs:
           elif [ "$KIND" = "weekly" ]; then
             python -m sthlm.cli post weekly $DRY
           else
-            echo "manual run without posting"
+            echo "NOT posting: this manual run was started with post=none"
           fi
 
       - name: Health report
