@@ -188,11 +188,13 @@ def weekly(merged: list[Merged], now: datetime, site_url: str = "", audience: st
     if audience == "fun":
         merged = [m for m in merged if cost_of(m.event, {src for src, _ in m.sources}) == "free"]
     day_msgs = digest(merged, days, today, per_day=FUN_PER_DAY if audience == "fun" else 80, site_url=site_url)
-    if not day_msgs:
-        return []
     sun = days[-1]
     span = (f"{mon.day}–{sun.day} {mon.strftime('%B').upper()}" if mon.month == sun.month
             else f"{mon.day} {mon.strftime('%B').upper()} – {sun.day} {sun.strftime('%B').upper()}")
+    if not day_msgs:                                   # e.g. a quiet holiday week: say so instead of leaving the topic bare
+        what = "free events" if audience == "fun" else "professional events"
+        return [f"🗓 <b>{'FREE EVENTS' if audience == 'fun' else 'WEEK AHEAD'} · {span}</b>\n"
+                f"<i>No {what} found for this week yet. We check again every day and add new ones here.</i>"]
     if audience == "fun":
         intro = f"🗓 <b>FREE EVENTS · {span}</b>\n<i>Free things to do this week, day by day.</i>"
     else:

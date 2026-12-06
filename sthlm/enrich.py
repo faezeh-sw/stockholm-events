@@ -113,6 +113,20 @@ class RuleEnricher:
             ev.extra.setdefault("english_ok", True)
 
 
+class CacheOnlyEnricher(RuleEnricher):
+    """Applies what is already stored (translation, language, price, audience) and never calls the API. For audits."""
+
+    def enrich(self, events: list[Event], store) -> None:
+        super().enrich(events, store)
+        for ev in events:
+            r = store.get_enrich(text_key(ev))
+            if r:
+                LLMEnricher._apply(ev, r)
+            d = store.get_enrich(text_key(ev) + "|deep")
+            if d:
+                LLMEnricher._apply_deep(self, ev, d)
+
+
 class LLMEnricher(RuleEnricher):
     def __init__(self):
         import anthropic

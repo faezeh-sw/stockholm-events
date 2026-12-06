@@ -80,11 +80,16 @@ class Telegram:
         self._call("editMessageText", chat_id=self.chat_id, message_id=message_id, text=text, parse_mode="HTML",
                    link_preview_options={"is_disabled": True})
 
-    def delete(self, message_id: int) -> None:
+    def delete(self, message_id: int) -> bool:
+        """True when the message is gone afterwards (deleted now, or it was already deleted)."""
         try:
             self._call("deleteMessage", chat_id=self.chat_id, message_id=message_id)
+            return True
         except TelegramError as exc:
+            if "not found" in str(exc).lower():
+                return True
             log.warning("delete failed: %s", exc)
+            return False
 
     def send_photo(self, photo_url: str, caption: str) -> int:
         res = self._call("sendPhoto", chat_id=self.chat_id, photo=photo_url, caption=caption[:1024], parse_mode="HTML", **self._thread())

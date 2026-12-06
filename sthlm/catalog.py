@@ -44,7 +44,10 @@ def build(store, since, until, enrich: bool = True, strict: bool = False) -> lis
             e.extra["tourist"] = True
     merged = merge(events, priorities())
     log.info("catalog: %d raw -> %d unique", len(events), len(merged))
-    if enrich:
+    if enrich == "cache":
+        from .enrich import CacheOnlyEnricher
+        CacheOnlyEnricher().enrich([m.event for m in merged], store)
+    elif enrich:
         enricher = make_enricher()
         enricher.enrich([m.event for m in merged], store)
         global LAST_UNRESOLVED

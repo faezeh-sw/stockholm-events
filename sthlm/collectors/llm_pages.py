@@ -56,6 +56,10 @@ TOOL = {
 }
 
 
+def norm_title(t: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
+
+
 def page_text(html: str, base: str) -> str:
     soup = BeautifulSoup(html, "html.parser")
     for t in soup(["script", "style", "noscript", "svg", "header", "footer", "nav", "form"]):
@@ -103,16 +107,20 @@ class LlmPages(Collector):
                     continue
                 # free path first: schema.org Event markup needs no LLM at all
                 structured = [e for e in (event_from_jsonld(o, page["name"], url) for o in jsonld_objects(html) if is_event_type(o)) if e]
-                if structured:
-                    for ev in structured:
-                        ev.venue = ev.venue or page.get("venue", "")
-                        ev.area = ev.area or page.get("area", "Stockholm")
-                        ev.category = ev.category or page.get("category", "")
-                        if page.get("audience"):
-                            ev.extra["audience_hint"] = page["audience"]
-                        if self.in_window(ev.start) and not ev.online and held_in_stockholm(ev, strict=bool(page.get("city"))):
-                            yield ev
+                usable = []
+                for ev in structured:
+                    ev.venue = ev.venue or page.get("venue", "")
+                    ev.area = ev.area or page.get("area", "Stockholm")
+                    ev.category = ev.category or page.get("category", "")
+                    if page.get("audience"):
+                        ev.extra["audience_hint"] = page["audience"]
+                    if self.in_window(ev.start) and not ev.online and held_in_stockholm(ev, strict=bool(page.get("city"))):
+                        usable.append(ev)
+                if len(structured) >= 3:             # a real list of events: markup is complete, no LLM needed
+                    yield from usable
                     continue
+                # 0-2 marked-up events usually means only a featured one: yield it, then read the page text as well
+                yield from usable
                 text = page_text(html, url)
                 if len(text) < 200:
                     log.warning("%s: almost no text (JS-rendered page?)", url)
@@ -123,9 +131,26 @@ class LlmPages(Collector):
                     events = self._extract(text, url, page)
                     if self.store:
                         self.store.put_url(key, events)
-                for ev in events:
-                    if self.in_window(ev.start):
+                current = [e for e in events if self.in_window(e.start)]
+                current = self._with_last_good(url, current)
+                seen = {(norm_title(e.title), e.local_date) for e in usable}
+                for ev in current:
+                    if (norm_title(ev.title), ev.local_date) not in seen:
                         yield ev
+
+    def _with_last_good(self, url: str, current: list[Event]) -> list[Event]:
+        """Guard against a bad read: if this read finds far fewer upcoming events than the last good one, keep the
+        earlier ones that have not happened yet (for at most 8 days) instead of letting them vanish from the plan."""
+        if not self.store:
+            return current
+        last_key = f"llmlast:{url}"
+        prev = [e for e in (self.store.get_url(last_key, 24 * 8) or []) if e.start >= self.start]
+        if len(prev) >= 5 and len(current) < 0.4 * len(prev):
+            log.warning("%s: only %d events now vs %d on the last good read: keeping the earlier ones", url, len(current), len(prev))
+            have = {(norm_title(e.title), e.local_date) for e in current}
+            return current + [e for e in prev if self.in_window(e.start) and (norm_title(e.title), e.local_date) not in have]
+        self.store.put_url(last_key, current)
+        return current
 
     def _extract(self, text: str, url: str, page: dict) -> list[Event]:
         today = datetime.now(TZ).date()

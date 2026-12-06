@@ -35,8 +35,8 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       TICKETMASTER_API_KEY: ${{ secrets.TICKETMASTER_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -54,8 +54,7 @@ jobs:
         continue-on-error: true
         run: python -m sthlm.cli telegram-check
 
-      # Monday: post (or refresh) next week's plan. Any other day: catch up only if the plan was never posted,
-      # so a missed or failed Monday run is repaired by the next scheduled run instead of being lost.
+      # Posts (or refreshes) the plan for the coming Monday-Sunday; see the comment inside the step.
       - name: Post the weekly plan
         run: |
           KIND="${{ github.event.inputs.post }}"
@@ -63,11 +62,10 @@ jobs:
           [ "${{ github.event.inputs.dry_run }}" = "true" ] && DRY="--dry-run"
           echo "decision: event=${{ github.event_name }} post='$KIND' dry_run='${{ github.event.inputs.dry_run }}' stockholm_weekday=$(TZ=Europe/Stockholm date +%u)"
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "$(TZ=Europe/Stockholm date +%u)" = "1" ]; then
-              python -m sthlm.cli post weekly
-            else
-              python -m sthlm.cli post weekly --if-missing
-            fi
+            # Monday creates the new plan (and removes finished weeks). Every other day re-checks it: events found later
+            # are added and cancellations removed by silently editing the same messages. If a Monday run was missed,
+            # this also creates the plan, so nothing is lost.
+            python -m sthlm.cli post weekly
           elif [ "$KIND" = "weekly" ]; then
             python -m sthlm.cli post weekly $DRY
           else

@@ -109,6 +109,13 @@ class Store:
         r = self.db.execute("SELECT * FROM posts WHERE kind=? AND key=?", (kind, key)).fetchone()
         return (json.loads(r["message_ids"]), r["content_hash"]) if r else None
 
+    def list_posts(self, kind: str) -> list[tuple[str, list[int]]]:
+        rows = self.db.execute("SELECT key, message_ids FROM posts WHERE kind=? ORDER BY key", (kind,)).fetchall()
+        return [(r["key"], json.loads(r["message_ids"])) for r in rows]
+
+    def delete_post(self, kind: str, key: str) -> None:
+        self.db.execute("DELETE FROM posts WHERE kind=? AND key=?", (kind, key))
+
     def put_post(self, kind: str, key: str, message_ids: list[int], content_hash: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO posts VALUES (?,?,?,?,?)",
                         (kind, key, json.dumps(message_ids), content_hash, now_iso()))

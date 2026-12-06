@@ -336,3 +336,94 @@ def test_telegram_env_values_are_cleaned(monkeypatch):
     monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "22545640\n")
     tg = telegram.Telegram.from_env(admin=True)
     assert tg.base.endswith("bot123:abc") and tg.chat_id == "22545640"
+
+
+def test_cleanup_deletes_only_finished_weeks_and_retries_failures(tmp_path):
+    from datetime import date
+    from sthlm import cli
+    from sthlm.store import Store
+    st = Store(tmp_path / "t.sqlite")
+    for aud in ("fun", "professional"):
+        st.put_post(f"weekly-{aud}", "2026-11-30", [1, 2, 3], "h")     # week 30 Nov - 6 Dec: finished on 7 Dec
+        st.put_post(f"weekly-{aud}", "2026-12-07", [10, 11], "h")      # the plan for 7-13 Dec
+        st.put_post(f"weekly-{aud}", "2026-12-14", [20], "h")          # next week's plan
+    st.put_post("legend-fun", "v1", [99], "h")                          # never touched
+    st.commit()
+    deleted, fail = [], {2}
+
+    class FakeTg:
+        def __init__(self, aud): self.aud = aud
+        def delete(self, mid):
+            if mid in fail and self.aud == "fun":
+                return False                                            # e.g. a temporary Telegram error
+            deleted.append((self.aud, mid)); return True
+    n = cli.cleanup_old_plans(st, FakeTg, "", date(2026, 12, 7))        # Monday 7 Dec
+    assert n == 5                                                       # 2 audiences x 3 ids, minus the one that failed
+    assert [k for k, _ in st.list_posts("weekly-professional")] == ["2026-12-07", "2026-12-14"]
+    assert [k for k, _ in st.list_posts("weekly-fun")] == ["2026-11-30", "2026-12-07", "2026-12-14"]   # kept: retry later
+    assert st.list_posts("legend-fun") == [("v1", [99])]
+    fail.clear()
+    assert cli.cleanup_old_plans(st, FakeTg, "", date(2026, 12, 7)) == 3    # the retry removes the rest
+    assert [k for k, _ in st.list_posts("weekly-fun")] == ["2026-12-07", "2026-12-14"]
+    assert cli.cleanup_old_plans(st, FakeTg, "", date(2026, 12, 14)) == 4   # a week later the 7 Dec plan is finished too
+
+
+def _page_reader(tmp_path, html, llm_events, store=None):
+    """Build an LlmPages whose HTTP and LLM are fakes; returns (collector, calls)."""
+    from types import SimpleNamespace as NS
+    from sthlm.collectors.llm_pages import LlmPages
+    from sthlm.store import Store
+    calls = {"llm": 0}
+
+    def create(**kw):
+        calls["llm"] += 1
+        return NS(content=[NS(type="tool_use", input={"events": llm_events()})])
+    client = NS(messages=NS(create=create))
+    http = NS(get=lambda url, **k: NS(text=html))
+    win = (datetime(2026, 12, 7, tzinfo=TZ), datetime(2027, 1, 6, tzinfo=TZ))
+    store = store or Store(tmp_path / "t.sqlite")
+    c = LlmPages({"pages": [{"name": "p", "url": "https://p.example/events", "audience": "professional"}]}, http, win, set(), store, client=client)
+    return c, calls, store
+
+
+def test_page_with_only_one_marked_up_event_is_also_read_by_the_llm(tmp_path):
+    html = ('<html><body><script type="application/ld+json">{"@type":"Event","name":"Featured Summit","startDate":"2026-12-10T09:00:00+01:00",'
+            '"location":{"name":"Epicenter","address":{"addressLocality":"Stockholm"}}}</script>' + "".join(f"<p>program text filler line number {i}</p>" for i in range(40)) + "</body></html>")
+    llm = lambda: [{"title": "Other Meetup", "start": "2026-12-11T18:00", "city": "Stockholm"},
+                   {"title": "Featured Summit", "start": "2026-12-10", "city": "Stockholm"}]      # duplicate of the marked-up one
+    c, calls, _ = _page_reader(tmp_path, html, llm)
+    titles = sorted(e.title for e in c.fetch())
+    assert titles == ["Featured Summit", "Other Meetup"] and calls["llm"] == 1
+
+
+def test_a_sudden_drop_keeps_the_last_good_events(tmp_path):
+    html = "<html><body>" + "".join(f"<p>calendar filler text line number {i}</p>" for i in range(40)) + "</body></html>"
+    good = [{"title": f"Event {i}", "start": f"2026-12-{10 + i:02d}T18:00", "city": "Stockholm"} for i in range(6)]
+    c, calls, store = _page_reader(tmp_path, html, lambda: good)
+    assert len(list(c.fetch())) == 6                                   # first read: all six, remembered as the last good read
+    html2 = html.replace("filler", "FILLER")                            # the page text changed, and this read finds only one event
+    c2, _, _ = _page_reader(tmp_path, html2, lambda: [good[0]], store=store)
+    assert len(list(c2.fetch())) == 6                                  # the earlier five are kept instead of vanishing
+
+
+def test_an_empty_week_gets_a_short_message_instead_of_silence():
+    now = datetime(2026, 12, 21, 7, 0, tzinfo=TZ)
+    fun = render.weekly([], now, audience="fun")
+    pro = render.weekly([], now, audience="professional")
+    assert len(fun) == 1 and "FREE EVENTS" in fun[0] and "No free events found" in fun[0] and "28 DECEMBER – 3 JANUARY" in fun[0]
+    assert len(pro) == 1 and "No professional events found" in pro[0]
+
+
+def test_only_the_first_message_of_a_new_plan_notifies(tmp_path):
+    from sthlm import cli
+    from sthlm.store import Store
+    st = Store(tmp_path / "t.sqlite")
+    sent = []
+
+    class Tg:
+        def send(self, text, silent=False):
+            sent.append(silent); return len(sent)
+        def edit(self, mid, text): pass
+        def delete(self, mid): return True
+    cli.sync_messages(Tg(), st, "weekly-fun", "2026-12-14", ["a", "b", "c"])
+    assert sent == [False, True, True]

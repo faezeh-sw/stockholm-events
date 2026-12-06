@@ -108,7 +108,7 @@ def sync_messages(tg, store, kind: str, key: str, msgs: list[str]) -> str:
             tg.edit(old[i], text)
             ids.append(old[i])
         else:
-            ids.append(tg.send(text, silent=bool(prev)))
+            ids.append(tg.send(text, silent=bool(prev) or i > 0))     # a new plan notifies once (its first message)
     for mid in old[len(msgs):]:
         tg.delete(mid)
     store.put_post(kind, key, ids, h)
@@ -125,6 +125,29 @@ def alert_admin(text: str) -> None:
         Telegram.from_env(admin=True).send(text)
     except Exception as exc:                 # never hide the original problem behind an alerting failure
         print(f"(could not alert the admin: {exc})")
+
+
+def cleanup_old_plans(store, tg_for, prefix: str, today) -> int:
+    """Delete the Telegram messages of weekly plans whose week has ended (a plan keyed Monday D covers D..D+6).
+
+    Runs only after the new plan was sent, so the topics are never left empty. A message that cannot be deleted keeps
+    its record, so the next run tries again instead of forgetting it. Returns the number of messages removed."""
+    removed = 0
+    for audience in AUDIENCES:
+        kind = f"{prefix}weekly-{audience}"
+        for key, ids in store.list_posts(kind):
+            if datetime.fromisoformat(key).date() + timedelta(days=6) >= today:
+                continue                                   # this week's (or a future week's) plan: keep
+            tg = tg_for(audience)
+            results = [tg.delete(mid) for mid in ids]
+            removed += sum(results)
+            if all(results):
+                store.delete_post(kind, key)
+            else:
+                log.warning("cleanup: %s %s: %d of %d messages could not be deleted, will retry next run",
+                            kind, key, results.count(False), len(ids))
+        store.commit()
+    return removed
 
 
 def cmd_post(cfg: dict, kind: str, dry: bool, test: bool, no_llm: bool, on: str | None = None, if_missing: bool = False) -> None:
@@ -151,7 +174,15 @@ def cmd_post(cfg: dict, kind: str, dry: bool, test: bool, no_llm: bool, on: str 
     key = now.date().isoformat() if kind == "daily" else render.next_week_start(now.date()).isoformat()
     prefix = "test-" if test else ""
     if if_missing and all(store.get_post(f"{prefix}{kind}-{a}", key) for a in AUDIENCES):
-        print(f"{kind} post for {key} already exists: nothing to do")
+        print(f"{kind} post for {key} already exists: nothing to post")
+        if kind == "weekly" and not dry:                   # but finished weeks are still cleaned up
+            try:
+                n = cleanup_old_plans(store, lambda a: Telegram.from_env(test=test, audience=a), prefix, now.date())
+                print(f"cleanup: removed {n} messages of finished weeks")
+            except Exception as exc:
+                print(f"cleanup failed (will retry next run): {type(exc).__name__}: {exc}")
+            usage.flush(store)
+            store.commit()
         return
     try:
         merged = catalog.build(store, s, e, enrich=not no_llm, strict=not (no_llm or dry))
@@ -186,6 +217,14 @@ def cmd_post(cfg: dict, kind: str, dry: bool, test: bool, no_llm: bool, on: str 
             usage.flush(store)
             alert_admin(msg)
             raise SystemExit(1)
+    if kind == "weekly" and not dry:
+        from .telegram import Telegram
+        try:
+            n = cleanup_old_plans(store, lambda a: Telegram.from_env(test=test, audience=a), prefix, now.date())
+            if n:
+                print(f"cleanup: removed {n} messages of finished weeks")
+        except Exception as exc:                          # cleaning is secondary: never fail a successful post for it
+            print(f"cleanup failed (will retry next run): {type(exc).__name__}: {exc}")
     usage.flush(store)
 
 
