@@ -47,6 +47,10 @@ jobs:
       - name: Collect
         run: python -m sthlm.cli collect
 
+      - name: Check Telegram (diagnostics only, posts nothing)
+        continue-on-error: true
+        run: python -m sthlm.cli telegram-check
+
       # Monday: post (or refresh) next week's plan. Any other day: catch up only if the plan was never posted,
       # so a missed or failed Monday run is repaired by the next scheduled run instead of being lost.
       - name: Post the weekly plan

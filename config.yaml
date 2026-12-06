@@ -12,16 +12,26 @@ sources:
     enabled: true
     # organiser calendars to follow in addition to the ones seen on Luma's Stockholm Discover page
     calendars: [nuttyventures, norrsken, nordictechweek, stockholmdesign, founderslive]
-  meetup:
-    enabled: true
+  meetup:                           # DISABLED: Meetup's internal GraphQL answers 403 to anonymous clients since 2026-11-27
+    enabled: false
     groups: [aws-stockholm, producttank-stockholm, pyladiesstockholm, owasp-stockholm, stockholm-ai-safety, avanza-tech-meet-up,
              hiq-tech-meetup, microsoft-reactor-stockholm, spotify, sthlm-tech-meetup, geekgirlmeetup]
     radius_km: 35
     max_pages: 4
+  meetup_pages:                     # Meetup's public group pages and public search page (robots.txt allows them)
+    enabled: true
+    audience: professional          # applies to the named groups below
+    groups: [aws-stockholm, producttank-stockholm, pyladiesstockholm, owasp-stockholm, stockholm-ai-safety, avanza-tech-meet-up,
+             hiq-tech-meetup, microsoft-reactor-stockholm, spotify, sthlm-tech-meetup, stockholm-mlops-community, stockholm-gen,
+             friends-of-46elks-stockholm, swedish-bitcoin-meetups, sthlm-js, kong-stockholm, creativity-computation-hi-5-cc,
+             mpya-digital-and-friends, lets-do-business-stockholm, it-professionals-afterwork, arts-dynamics-meetups, stockholm-sql]
+    keywords: [tech, startup, AI, developer, data, product, design, marketing, career, networking, business, finance, founders,
+               leadership, cloud, security, engineering, sales, women, entrepreneur, python, blockchain, healthcare, sustainability,
+               social, "language exchange", hiking, "board games", running, yoga, music, art, food]
   discovery:
     enabled: true       # Claude web search for long-tail company/association events (costs credit)
-    min_interval_days: 7
-    cache_hours: 144
+    min_interval_days: 14
+    cache_hours: 336
     workers: 4
     max_uses: 3
   eventbrite:
@@ -64,7 +74,7 @@ sources:
   # (Kulturhuset, Fotografiska, Nobel, libraries) need a headless browser: see backlog in README.
   llm_pages:
     enabled: true
-    min_interval_days: 3  # pages without schema.org markup are read by the LLM; unchanged pages are free (cached)
+    min_interval_days: 7  # pages without schema.org markup are read by the LLM; unchanged pages are free (cached)
     pages:
       - {name: konserthuset, url: "https://www.konserthuset.se/program-och-biljetter/kalender/", venue: "Konserthuset", category: music}
       - {name: dramaten, url: "https://www.dramaten.se/repertoar/", venue: "Dramaten", category: theatre}

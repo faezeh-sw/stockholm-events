@@ -228,6 +228,7 @@ def main() -> None:
     c = sub.add_parser("collect")
     c.add_argument("--only", nargs="*")
     sub.add_parser("stats")
+    sub.add_parser("telegram-check")
     rp = sub.add_parser("report")
     rp.add_argument("--send", action="store_true")
     pp = sub.add_parser("post")
@@ -243,6 +244,9 @@ def main() -> None:
         cmd_collect(cfg, args.only)
     elif args.cmd == "post":
         cmd_post(cfg, args.kind, args.dry_run, args.test, args.no_llm, args.date, args.if_missing)
+    elif args.cmd == "telegram-check":
+        from .telegram import diagnose
+        print("\n".join(diagnose()))
     elif args.cmd == "report":
         cmd_report(cfg, args.send)
     elif args.cmd == "stats":

@@ -118,7 +118,7 @@ class LlmPages(Collector):
                     log.warning("%s: almost no text (JS-rendered page?)", url)
                     continue
                 key = f"llm:{url}:{hashlib.sha1(text.encode()).hexdigest()[:12]}"
-                events = self.store.get_url(key, page.get("cache_hours", 72)) if self.store else None
+                events = self.store.get_url(key, page.get("cache_hours", self.cfg.get("cache_hours", 168))) if self.store else None
                 if events is None:
                     events = self._extract(text, url, page)
                     if self.store:

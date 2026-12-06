@@ -305,3 +305,34 @@ def test_enrichment_retries_leftovers_and_tolerates_a_few(monkeypatch, tmp_path)
     f = Fake()
     f.enrich(events, st)
     assert f.unresolved == 0 and all(e.extra.get("summary_en") == "s" for e in events)
+
+
+def test_meetup_public_page_parsing():
+    import json as _j
+    from sthlm.collectors.meetup_pages import apollo_state, MeetupPages
+    state = {
+        "Event:1": {"__typename": "Event", "id": "1", "title": "Prompting night", "dateTime": "2026-12-10T18:00:00+01:00", "eventType": "PHYSICAL",
+                    "eventUrl": "https://www.meetup.com/g1/events/1/", "feeSettings": None, "group": {"__ref": "Group:9"},
+                    "venue": {"__ref": "Venue:5"}},
+        "Event:2": {"id": "2", "title": "Online talk", "dateTime": "2026-12-11T18:00:00+01:00", "eventType": "ONLINE", "eventUrl": "u"},
+        "Event:3": {"id": "3", "title": "Paid workshop", "dateTime": "2026-12-12T18:00:00+01:00", "eventType": "PHYSICAL", "eventUrl": "u3",
+                    "feeSettings": {"amount": 250, "currency": "SEK"}, "group": {"__ref": "Group:9"}},
+        "Group:9": {"id": "9", "name": "Prompt Club", "urlname": "g1"},
+        "Venue:5": {"name": "Epicenter", "address": "Regeringsgatan 65", "city": "Stockholm", "lat": 59.33, "lon": 18.06},
+    }
+    html = '<script id="__NEXT_DATA__" type="application/json">' + _j.dumps({"props": {"pageProps": {"__APOLLO_STATE__": state}}}) + "</script>"
+    ap = apollo_state(html)
+    evs = [MeetupPages._to_event(ap, e, "professional") for k, e in ap.items() if k.startswith("Event:")]
+    a, online, paid = evs
+    assert a.title == "Prompting night" and a.is_free and a.venue == "Epicenter" and a.extra["host"] == "Prompt Club"
+    assert a.extra["audience_hint"] == "professional" and a.lat == 59.33
+    assert online is None
+    assert paid.price_text == "250 kr" and paid.is_free is None
+
+
+def test_telegram_env_values_are_cleaned(monkeypatch):
+    from sthlm import telegram
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", '  "123:abc"\r\n')
+    monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "22545640\n")
+    tg = telegram.Telegram.from_env(admin=True)
+    assert tg.base.endswith("bot123:abc") and tg.chat_id == "22545640"

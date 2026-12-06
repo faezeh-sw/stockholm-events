@@ -19,6 +19,11 @@ def _cfg() -> dict:
         return {}
 
 
+def _env(name: str) -> str:
+    """An environment value without the whitespace, newline or quotes that copy-pasting secrets often adds."""
+    return (os.environ.get(name) or "").strip().strip("\"'").strip()
+
+
 class TelegramError(RuntimeError):
     pass
 
@@ -31,19 +36,19 @@ class Telegram:
 
     @classmethod
     def from_env(cls, admin: bool = False, test: bool = False, audience: str | None = None) -> "Telegram":
-        token = os.environ.get("TELEGRAM_BOT_TOKEN")
+        token = _env("TELEGRAM_BOT_TOKEN")
         thread = None
         if admin:
-            chat = os.environ.get("TELEGRAM_ADMIN_CHAT_ID")
+            chat = _env("TELEGRAM_ADMIN_CHAT_ID")
         elif test:
-            chat = os.environ.get("TELEGRAM_TEST_CHANNEL_ID") or os.environ.get("TELEGRAM_ADMIN_CHAT_ID")
-        elif os.environ.get("TELEGRAM_GROUP_ID") or _cfg().get("group_id"):
-            chat = os.environ.get("TELEGRAM_GROUP_ID") or str(_cfg()["group_id"])
+            chat = _env("TELEGRAM_TEST_CHANNEL_ID") or _env("TELEGRAM_ADMIN_CHAT_ID")
+        elif _env("TELEGRAM_GROUP_ID") or _cfg().get("group_id"):
+            chat = _env("TELEGRAM_GROUP_ID") or str(_cfg()["group_id"])
             aud = (audience or "fun").lower()
-            raw = os.environ.get(f"TELEGRAM_THREAD_{aud.upper()}") or _cfg().get(f"thread_{aud}")
+            raw = _env(f"TELEGRAM_THREAD_{aud.upper()}") or _cfg().get(f"thread_{aud}")
             thread = int(raw) if raw else None
         else:
-            chat = os.environ.get("TELEGRAM_CHANNEL_ID")
+            chat = _env("TELEGRAM_CHANNEL_ID")
         if not token or not chat:
             raise TelegramError("TELEGRAM_BOT_TOKEN / chat id not configured in .env")
         return cls(token, chat, thread)
@@ -88,3 +93,35 @@ class Telegram:
 
     def pin(self, message_id: int) -> None:
         self._call("pinChatMessage", chat_id=self.chat_id, message_id=message_id, disable_notification=True)
+
+
+def diagnose() -> list[str]:
+    """Safe checks of everything the Monday post needs. Prints facts, never a secret, and posts nothing."""
+    raw = os.environ.get("TELEGRAM_BOT_TOKEN") or ""
+    out = [f"bot token: present={bool(raw)}, length={len(raw)}, had stray whitespace/quotes={raw != _env('TELEGRAM_BOT_TOKEN')}"]
+    tok = _env("TELEGRAM_BOT_TOKEN")
+    if not tok:
+        return out + ["PROBLEM: TELEGRAM_BOT_TOKEN is empty in this environment (check the GitHub secret name and value)"]
+
+    def call(method: str, **p) -> dict:
+        try:
+            return requests.post(f"https://api.telegram.org/bot{tok}/{method}", json=p, timeout=30).json()
+        except Exception as exc:
+            return {"ok": False, "description": f"{type(exc).__name__}: {str(exc)[:120]}"}
+    me = call("getMe")
+    out.append(f"getMe: {'OK @' + me['result']['username'] if me.get('ok') else 'FAILED: ' + str(me.get('description'))}")
+    if not me.get("ok"):
+        return out + ["PROBLEM: Telegram rejected the token (wrong value, or the bot token was regenerated in BotFather)"]
+    gid = _env("TELEGRAM_GROUP_ID") or _cfg().get("group_id")
+    g = call("getChat", chat_id=gid)
+    out.append(f"group {gid}: {'OK ' + str(g['result'].get('title')) if g.get('ok') else 'FAILED: ' + str(g.get('description'))}")
+    cm = call("getChatMember", chat_id=gid, user_id=me["result"]["id"])
+    out.append(f"bot in group: {(cm.get('result') or {}).get('status') or cm.get('description')}")
+    for aud in ("fun", "professional"):
+        tid = _env(f"TELEGRAM_THREAD_{aud.upper()}") or _cfg().get(f"thread_{aud}")
+        a = call("sendChatAction", chat_id=gid, message_thread_id=int(tid), action="typing") if tid else {"ok": False, "description": "no thread id"}
+        out.append(f"topic {aud} (thread {tid}): {'OK' if a.get('ok') else 'FAILED: ' + str(a.get('description'))}")
+    adm = _env("TELEGRAM_ADMIN_CHAT_ID")
+    a = call("sendChatAction", chat_id=adm, action="typing") if adm else {"ok": False, "description": "TELEGRAM_ADMIN_CHAT_ID is empty"}
+    out.append(f"admin chat: {'OK' if a.get('ok') else 'FAILED: ' + str(a.get('description'))}")
+    return out
